@@ -101,6 +101,7 @@ async function updateSearchResults() {
 
   let batch: Map<TFile, boolean> = new Map();
   let lastBatch = { date: new Date(), index: 0 };
+  let lastYield = performance.now();
   for (let i = 0; i < $sortedFiles.length; i++) {
     const file = $sortedFiles[i];
     const cachedResult = searchResultCache.get(cacheKey($sortedFiles[i]));
@@ -146,6 +147,15 @@ async function updateSearchResults() {
       });
       batch = new Map();
       lastBatch = { date: new Date(), index: i + 1 };
+    }
+
+    // Reads and filters usually resolve as microtasks, which never let the
+    // browser paint or handle input: yield a macrotask regularly so the UI
+    // (loading bar, typing) stays responsive during long scans.
+    if (performance.now() - lastYield > 16) {
+      await new Promise((resolve) => setTimeout(resolve));
+      if (generation !== searchGeneration) return;
+      lastYield = performance.now();
     }
   }
 }
@@ -194,10 +204,8 @@ searchResultsExcluded.subscribe((excludedFiles) => {
   const toAdd = targetLength - matchingBeforeCurrentLast.length;
   // If search results are updating, exclude files which have not been filtered yet
   const afterCurrentLast = $sortedFiles.slice(
-    $lastDisplayed,
-    Math.floor($sortedFiles.length * get(searchResultLoadingState)) -
-      $lastDisplayed -
-      1,
+    $lastDisplayed + 1,
+    Math.floor($sortedFiles.length * get(searchResultLoadingState)),
   );
   const matchingAfterCurrentLast: TFile[] = [];
   for (
