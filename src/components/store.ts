@@ -81,12 +81,17 @@ const cacheKey = (file: TFile) => file.path + file.stat.mtime;
 const searchResultsExcluded = writable<Set<TFile>>(new Set());
 export const searchResultLoadingState = writable(1);
 
+/**
+ * Incremented on each call to updateSearchResults() so that a running scan stops
+ * as soon as a newer one starts, whatever triggered it (query, files, case sensitivity).
+ */
+let searchGeneration = 0;
+
 async function updateSearchResults() {
+  const generation = ++searchGeneration;
   const $sortedFiles = get(sortedFiles);
-  const $searchQuery = get(searchQuery);
   const $searchFilter = get(searchFilter);
   const $appCache = get(appCache);
-  const $app = get(app);
   const $searchCaseSensitive = get(searchCaseSensitive);
   if ($searchFilter === null) {
     searchResultsExcluded.set(new Set());
@@ -103,13 +108,11 @@ async function updateSearchResults() {
       batch.set(file, cachedResult);
     } else {
       const content = await file.vault.cachedRead(file);
-      const tags = (
-        getAllTags($appCache.getFileCache(file) as CachedMetadata) || []
-      ).map((t) => t.replace(/^#/, ""));
-      let frontmatter;
-      await $app.fileManager.processFrontMatter(file, (fm) => {
-        frontmatter = fm;
-      });
+      const fileCache = $appCache.getFileCache(file);
+      const tags = (getAllTags(fileCache as CachedMetadata) || []).map((t) =>
+        t.replace(/^#/, ""),
+      );
+      const frontmatter = fileCache?.frontmatter;
 
       const match = await $searchFilter({
         file,
@@ -119,12 +122,12 @@ async function updateSearchResults() {
         caseSensitive: $searchCaseSensitive,
       });
 
-      if ($searchQuery !== get(searchQuery)) return;
+      if (generation !== searchGeneration) return;
       batch.set(file, match);
       searchResultCache.set(cacheKey(file), match);
     }
 
-    if ($searchQuery !== get(searchQuery)) return;
+    if (generation !== searchGeneration) return;
 
     if (i % 10 === 0) {
       searchResultLoadingState.set(i / $sortedFiles.length);
