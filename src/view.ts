@@ -17,10 +17,6 @@ export class CardsViewPluginView extends ItemView {
     return "Cards View";
   }
 
-  onResize() {
-    this.root?.updateLayoutNextTick();
-  }
-
   async onOpen() {
     const viewContent = this.containerEl.children[1];
     store.view.set(this);
