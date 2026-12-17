@@ -18,7 +18,7 @@
 
   let notesGrid: MiniMasonry;
   let cardsContainer: HTMLElement;
-  let cardWidth: number = $state(0);
+  let cardWidth: number = $state($settings.minCardWidth);
 
   const maxContentWidth = $derived(
     $settings.maxColumns > 0
@@ -26,16 +26,17 @@
       : "none",
   );
 
-  async function updateCardWidth() {
-    // Get the first card's width, or use the baseWidth setting as fallback
-    const firstCard = cardsContainer?.querySelector(".card") as HTMLElement;
-    if (firstCard) {
-      cardWidth = firstCard.offsetWidth;
-    } else {
-      cardWidth = $settings.minCardWidth;
-    }
-    await tick();
+  async function layout() {
     notesGrid.layout();
+    // A hidden view (e.g. while Obsidian restores the workspace on startup)
+    // measures 0, which would collapse every card content to max-height: 0.
+    const measuredWidth =
+      cardsContainer.querySelector<HTMLElement>(".card")?.offsetWidth;
+    if (measuredWidth && measuredWidth !== cardWidth) {
+      cardWidth = measuredWidth;
+      await tick();
+      notesGrid.layout();
+    }
   }
 
   const sortIcon = (element: HTMLElement) => {
@@ -85,10 +86,20 @@
       ultimateGutter: GUTTER,
       wedge: true,
     });
-    notesGrid.layout();
-    updateCardWidth();
+    layout();
+
+    // Also covers a view revealed after being hidden, which Obsidian does not
+    // always report through onResize.
+    let containerWidth = cardsContainer.clientWidth;
+    const resizeObserver = new ResizeObserver(() => {
+      if (cardsContainer.clientWidth === containerWidth) return;
+      containerWidth = cardsContainer.clientWidth;
+      updateLayoutNextTick();
+    });
+    resizeObserver.observe(cardsContainer);
 
     return () => {
+      resizeObserver.disconnect();
       notesGrid.destroy();
     };
   });
@@ -102,7 +113,7 @@
     // reads on each layout(); keep baseWidth in sync with the setting.
     (notesGrid as unknown as { conf: { baseWidth: number } }).conf.baseWidth =
       minCardWidth;
-    tick().then(() => notesGrid.layout());
+    tick().then(layout);
   });
 
   let lastLayout: Date = new Date();
@@ -116,8 +127,8 @@
         pendingLayout === null
       ) {
         pendingLayout = setTimeout(
-          () => {
-            notesGrid.layout();
+          async () => {
+            await layout();
             lastLayout = new Date();
             pendingLayout = null;
             resolve();
@@ -128,9 +139,12 @@
       }
 
       // Otherwise, relayout immediately
-      notesGrid.layout();
-      lastLayout = new Date();
-      resolve();
+      layout()
+        .then(() => {
+          lastLayout = new Date();
+          resolve();
+        })
+        .catch(reject);
     });
   };
 
